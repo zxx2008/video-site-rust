@@ -8,6 +8,7 @@ pub struct Video {
     pub title: String,
     pub filename: String,
     pub storage_path: String,
+    pub playback_path: Option<String>,
     pub thumbnail_path: Option<String>,
     pub mime_type: String,
     pub file_size: i64,

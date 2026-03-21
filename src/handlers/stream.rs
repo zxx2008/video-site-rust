@@ -15,22 +15,32 @@ use crate::{
 };
 
 pub async fn stream_video(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-    headers: axum::http::HeaderMap,
+	State(state): State<Arc<AppState>>,
+	Path(id): Path<i64>,
+	headers: axum::http::HeaderMap,
 ) -> Result<Response, AppError> {
-    let video = state.db.get_video(id).await?;
-    
-    let video = match video {
-        Some(v) => v,
-        None => return Err(AppError::NotFound(format!("Video {} not found", id))),
-    };
-    
-    let file_path = PathBuf::from(&video.storage_path);
-    
-    if !file_path.exists() {
-        return Err(AppError::NotFound("Video file not found".to_string()));
-    }
+	let video = state.db.get_video(id).await?;
+	
+	let video = match video {
+		Some(v) => v,
+		None => return Err(AppError::NotFound(format!("Video {} not found", id))),
+	};
+	
+	// 优先使用 playback_path（转码后的播放副本）
+	let (file_path, mime_type) = if let Some(ref playback) = video.playback_path {
+		let pb = PathBuf::from(playback);
+		if pb.exists() {
+			(pb, "video/mp4".to_string())
+		} else {
+			(PathBuf::from(&video.storage_path), video.mime_type.clone())
+		}
+	} else {
+		(PathBuf::from(&video.storage_path), video.mime_type.clone())
+	};
+	
+	if !file_path.exists() {
+		return Err(AppError::NotFound("Video file not found".to_string()));
+	}
     
     let metadata = fs::metadata(&file_path).await?;
     let file_size = metadata.len();
@@ -47,14 +57,14 @@ pub async fn stream_video(
             let mut buffer = vec![0u8; content_length as usize];
             file.read_exact(&mut buffer).await?;
             
-            let response = Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, &video.mime_type)
-                .header(header::CONTENT_LENGTH, content_length)
-                .header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, end, file_size))
-                .header(header::ACCEPT_RANGES, "bytes")
-                .body(Body::from(buffer))
-                .map_err(|e| AppError::Internal(e.to_string()))?;
+			let response = Response::builder()
+				.status(StatusCode::PARTIAL_CONTENT)
+				.header(header::CONTENT_TYPE, &mime_type)
+				.header(header::CONTENT_LENGTH, content_length)
+				.header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, end, file_size))
+				.header(header::ACCEPT_RANGES, "bytes")
+				.body(Body::from(buffer))
+				.map_err(|e| AppError::Internal(e.to_string()))?;
             
             return Ok(response);
         }
@@ -62,13 +72,13 @@ pub async fn stream_video(
     
     let file_content = fs::read(&file_path).await?;
     
-    let response = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, &video.mime_type)
-        .header(header::CONTENT_LENGTH, file_size)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .body(Body::from(file_content))
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+	let response = Response::builder()
+		.status(StatusCode::OK)
+		.header(header::CONTENT_TYPE, &mime_type)
+		.header(header::CONTENT_LENGTH, file_size)
+		.header(header::ACCEPT_RANGES, "bytes")
+		.body(Body::from(file_content))
+		.map_err(|e| AppError::Internal(e.to_string()))?;
     
     Ok(response)
 }
