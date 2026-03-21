@@ -3,6 +3,7 @@ use crate::models::{Video, VideoMetadata};
 use crate::utils::{ffmpeg, AppError};
 use std::path::{Path, PathBuf};
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 
 /// Service for handling video operations
 pub struct VideoService {

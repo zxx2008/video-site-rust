@@ -1,6 +1,7 @@
 use anyhow::Result;
-use sqlx::{sqlite::SqlitePoolOptions, Pool, Sqlite};
+use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, Pool, Sqlite};
 use std::path::Path;
+use std::str::FromStr;
 
 use crate::models::{Video, VideoMetadata};
 
@@ -20,9 +21,11 @@ impl Database {
 
         // Create connection pool
         let database_url = format!("sqlite:{}", db_path.display());
+        let options = SqliteConnectOptions::from_str(&database_url)?
+            .create_if_missing(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
-            .connect(&database_url)
+            .connect_with(options)
             .await?;
 
         // Initialize schema
@@ -32,7 +35,7 @@ impl Database {
     }
 
     /// Initialize database schema
-    async fn init_schema(pool: &Pool<Sqlite>) -> Result<()> {
+    async fn init_schema(pool: &Pool<Sqlite>) -> Result<(), sqlx::Error> {
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS videos (
@@ -67,7 +70,7 @@ impl Database {
         mime_type: &str,
         file_size: i64,
         metadata: &VideoMetadata,
-    ) -> Result<i64> {
+    ) -> Result<i64, sqlx::Error> {
         let result = sqlx::query(
             r#"
             INSERT INTO videos (title, filename, storage_path, mime_type, file_size, duration, resolution, codec)
@@ -89,7 +92,7 @@ impl Database {
     }
 
     /// Update video thumbnail path
-    pub async fn update_thumbnail(&self, video_id: i64, thumbnail_path: &str) -> Result<()> {
+    pub async fn update_thumbnail(&self, video_id: i64, thumbnail_path: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             r#"
             UPDATE videos SET thumbnail_path = ?1 WHERE id = ?2
@@ -104,7 +107,7 @@ impl Database {
     }
 
     /// Get video by ID
-    pub async fn get_video(&self, video_id: i64) -> Result<Option<Video>> {
+    pub async fn get_video(&self, video_id: i64) -> Result<Option<Video>, sqlx::Error> {
         let video = sqlx::query_as::<_, Video>(
             r#"
             SELECT * FROM videos WHERE id = ?1
@@ -118,7 +121,7 @@ impl Database {
     }
 
     /// List videos with pagination
-    pub async fn list_videos(&self, page: i32, page_size: i32) -> Result<(Vec<Video>, i64)> {
+    pub async fn list_videos(&self, page: i32, page_size: i32) -> Result<(Vec<Video>, i64), sqlx::Error> {
         let offset = (page - 1) * page_size;
 
         // Get total count
@@ -147,7 +150,7 @@ impl Database {
     }
 
     /// Delete video by ID
-    pub async fn delete_video(&self, video_id: i64) -> Result<bool> {
+    pub async fn delete_video(&self, video_id: i64) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
             r#"
             DELETE FROM videos WHERE id = ?1
