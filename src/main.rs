@@ -1,4 +1,5 @@
 use axum::{
+    response::{Html, IntoResponse},
     routing::{delete, get, post},
     Router,
 };
@@ -6,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing::{info, Level};
 use tracing_subscriber::FmtSubscriber;
@@ -68,22 +70,31 @@ async fn main() -> anyhow::Result<()> {
         .allow_methods(Any)
         .allow_headers(Any);
 
+    // API 路由
+    let api_router = Router::new()
+        .route("/health", get(health_check))
+        .route("/videos", get(list_videos))
+        .route("/videos/upload", post(upload_video))
+        .route("/videos/upload/chunk", post(upload_chunk))
+        .route("/videos/upload/merge", post(merge_chunks))
+        .route("/videos/:id", get(get_video))
+        .route("/videos/:id", delete(delete_video))
+        .route("/videos/:id/stream", get(stream_video))
+        .route("/videos/:id/download", get(download_video))
+        .route("/videos/:id/thumbnail", get(get_thumbnail));
+
+    // 静态文件服务和 SPA 回退
+    let static_service = ServeDir::new("frontend/dist")
+        .fallback(get(index_html));
+
     let app = Router::new()
-        .route("/api/health", get(health_check))
-        .route("/api/videos", get(list_videos))
-        .route("/api/videos/upload", post(upload_video))
-        .route("/api/videos/upload/chunk", post(upload_chunk))
-        .route("/api/videos/upload/merge", post(merge_chunks))
-        .route("/api/videos/:id", get(get_video))
-        .route("/api/videos/:id", delete(delete_video))
-        .route("/api/videos/:id/stream", get(stream_video))
-        .route("/api/videos/:id/download", get(download_video))
-        .route("/api/videos/:id/thumbnail", get(get_thumbnail))
+        .nest("/api", api_router)
+        .fallback_service(static_service)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], 8000));
+    let addr = SocketAddr::from(([0, 0, 0, 0], 8001));
     info!("Server listening on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -94,4 +105,9 @@ async fn main() -> anyhow::Result<()> {
 
 async fn health_check() -> &'static str {
     "ok"
+}
+
+async fn index_html() -> impl IntoResponse {
+    let html = include_str!("../frontend/dist/index.html");
+    Html(html)
 }
